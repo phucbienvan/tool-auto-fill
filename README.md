@@ -5,7 +5,7 @@ Khi bạn mở extension trên hồ sơ, extension đọc **Số CCCD** đang hi
 ## Cài và sử dụng
 
 1. Mở `chrome://extensions` trong Chrome và bật **Developer mode**.
-2. Bấm **Load unpacked** và chọn thư mục `tool-auto-fill` chứa `manifest.json`. Nếu đã có thẻ **Điền thông tin BHTN từ Excel**, bấm **Reload** trên thẻ đó và kiểm tra phiên bản `0.3.1`.
+2. Bấm **Load unpacked** và chọn thư mục `tool-auto-fill` chứa `manifest.json`. Nếu đã có thẻ **Điền thông tin BHTN từ Excel**, bấm **Reload** trên thẻ đó và kiểm tra phiên bản `0.4.0`.
 3. Nhập dữ liệu vào `file.xlsx` và lưu tệp. Extension đọc tệp này khi mở popup. Bạn cũng có thể bấm **Chọn tệp khác** để dùng tệp Excel cùng cấu trúc trong phiên Chrome.
 4. Mở tab **Thông tin đóng BHTN** của hồ sơ. Bấm biểu tượng biểu mẫu màu xanh trên thanh công cụ hoặc mở menu hình mảnh ghép **Tiện ích**, rồi chọn **Điền thông tin BHTN từ Excel**.
 5. Popup tự đối chiếu CCCD và điền các ô khi dữ liệu khớp. Nếu hồ sơ vừa đổi hoặc biểu mẫu vừa mở, bấm **Quét và điền lại**.
@@ -27,14 +27,10 @@ Lưu CCCD dạng văn bản 12 chữ số để giữ số 0 đầu. Với ô CC
 
 Excel được đọc trên máy. Khi mở popup, extension chỉ đưa các giá trị cần điền của hồ sơ khớp vào trang đang mở.
 
+## Trong tỉnh và ngoài tỉnh
+
+Extension đọc giá trị **Tỉnh/thành phố** trong phần **Chi tiết mức hưởng trợ cấp thất nghiệp** của hồ sơ đang mở để chọn **Nơi làm việc (Trong tỉnh/ngoài tỉnh)**. Giá trị Đà Nẵng chọn **Trong tỉnh**. Tỉnh hoặc thành phố khác chọn **Ngoài tỉnh**. Sau khi trang hiển thị tỉnh/thành phố, bạn có thể bấm **Quét và điền lại** để áp dụng.
+
 ## Thử với dữ liệu giả lập
 
-Mở Terminal trong thư mục `tool-auto-fill` rồi chạy lệnh dưới đây.
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory demo
-```
-
-Mở `http://127.0.0.1:8000/form.html` rồi mở extension. Với `file.xlsx` mặc định, popup tự điền sáu cặp tháng và số tiền cùng hai ô thời gian tham gia. Nút **Thử dữ liệu mẫu** nạp các dòng thử từ `demo/sample.xlsx`.
-
-Form mẫu hiển thị hồ sơ đuôi **4912**, với sáu tháng từ `01/2024` đến `06/2024` và mức lương từ 6.500.000 đến 7.000.000 đồng. Dòng thử cho hồ sơ đuôi **6940** dùng sáu tháng từ `01/2025` đến `06/2025` và mức lương từ 7.200.000 đến 7.700.000 đồng.
+Bấm **Thử dữ liệu mẫu** để nạp các dòng thử từ `demo/sample.xlsx`. Dòng đuôi **4912** dùng sáu tháng từ `01/2024` đến `06/2024` và mức lương từ 6.500.000 đến 7.000.000 đồng. Dòng đuôi **6940** dùng sáu tháng từ `01/2025` đến `06/2025` và mức lương từ 7.200.000 đến 7.700.000 đồng.

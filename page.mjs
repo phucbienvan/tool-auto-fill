@@ -150,6 +150,21 @@ export async function handleBhtnPage(action, request) {
   const monthFormat = /^(0[1-9]|1[0-2])\/[0-9]{4}$/;
   const salaryFormat = /^[0-9]+(?:\.[0-9]+)?$/;
   const sectionTitle = "mức đóng 6 tháng liền cuối";
+  const benefitTitle = /^chi tiết mức hưởng trợ cấp thất nghiệp$/u;
+  const provinceSourceLabel = /^tỉnh\s*\/\s*thành phố$/u;
+  const provinceTargetLabel = /^nơi làm việc\s*\(\s*trong tỉnh\s*\/\s*ngoài tỉnh\s*\)$/u;
+  // Retain the pre-2025 province labels still shown in older portal records.
+  const provinceNames = new Set([
+    "an giang", "bà rịa - vũng tàu", "bạc liêu", "bắc giang", "bắc kạn", "bắc ninh",
+    "bến tre", "bình định", "bình dương", "bình phước", "bình thuận", "cà mau", "cao bằng",
+    "cần thơ", "đà nẵng", "đắk lắk", "đắk nông", "điện biên", "đồng nai", "đồng tháp",
+    "gia lai", "hà giang", "hà nam", "hà nội", "hà tĩnh", "hải dương", "hải phòng", "hậu giang",
+    "hòa bình", "hồ chí minh", "huế", "hưng yên", "khánh hòa", "kiên giang", "kon tum", "lai châu",
+    "lâm đồng", "lạng sơn", "lào cai", "long an", "nam định", "nghệ an", "ninh bình", "ninh thuận",
+    "phú thọ", "phú yên", "quảng bình", "quảng nam", "quảng ngãi", "quảng ninh", "quảng trị",
+    "sóc trăng", "sơn la", "tây ninh", "thái bình", "thái nguyên", "thanh hóa", "thừa thiên huế",
+    "tiền giang", "trà vinh", "tuyên quang", "vĩnh long", "vĩnh phúc", "yên bái",
+  ]);
   const tableSelector = 'table, [role="table"], [role="grid"]';
   const headingSelector = 'h1, h2, h3, h4, h5, h6, [role="heading"], legend';
   const textSelector = `${headingSelector}, label, p, span, div, strong, b, em, font, caption, th, td`;
@@ -308,7 +323,7 @@ export async function handleBhtnPage(action, request) {
 
   function visibleInputs(container) {
     return Array.from(container.querySelectorAll("input"))
-      .filter((input) => visibleTypes.has(input.type) && visible(input));
+      .filter((input) => visibleTypes.has(input.type) && !input.matches(".ant-select-selection-search-input") && visible(input));
   }
 
   function matchesRowLabel(element, pattern) {
@@ -462,6 +477,235 @@ export async function handleBhtnPage(action, request) {
       }
     }
     return false;
+  }
+
+  function minimalMatches(container, selector, pattern) {
+    const matches = Array.from(container.querySelectorAll(selector))
+      .filter((element) => pattern.test(label(element.innerText)) && visible(element));
+    return matches.filter((element) => !matches.some((child) => child !== element && element.contains(child)));
+  }
+
+  function benefitSection(fields) {
+    const contributions = [...fields.months, ...fields.salaries];
+    const headings = minimalMatches(document, textSelector, benefitTitle).filter((heading) =>
+      contributions.every((input) => heading.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_PRECEDING));
+    const related = headings.map((heading) => ({ heading, scope: commonContainer(heading, ...contributions) }))
+      .filter(({ scope }) => scope);
+    return related.length === 1 ? related[0] : null;
+  }
+
+  function inBenefitSection(section, element) {
+    return section.scope.contains(element)
+      && Boolean(section.heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  function sourceControls(container, section) {
+    const selector = "input, select, .ant-select-selector";
+    const controls = Array.from(container.querySelectorAll(selector));
+    if (container.matches(selector)) {
+      controls.unshift(container);
+    }
+    return controls.filter((control) => inBenefitSection(section, control) && visible(control)
+      && (control instanceof HTMLInputElement
+        ? ["text", "search"].includes(control.type) && !control.matches(".ant-select-selection-search-input")
+        : !(control instanceof HTMLSelectElement) || !control.multiple));
+  }
+
+  function findProvinceSource(section) {
+    const labels = minimalMatches(section.scope, "label, .label-text, span, nz-form-label", provinceSourceLabel)
+      .filter((element) => inBenefitSection(section, element));
+    if (labels.length !== 1) {
+      return null;
+    }
+    const marker = labels[0];
+    const direct = marker.closest("label")?.control;
+    if (direct) {
+      const control = direct.closest(".ant-select-selector") || direct;
+      return sourceControls(control, section).includes(control) ? control : null;
+    }
+    for (let wrapper = marker, depth = 0; wrapper && depth < 5; wrapper = wrapper.parentElement, depth++) {
+      if (wrapper === section.scope) {
+        break;
+      }
+      const fields = sourceControls(wrapper, section);
+      if (fields.length) {
+        return fields.length === 1 ? fields[0] : null;
+      }
+      const next = wrapper.nextElementSibling;
+      if (next && inBenefitSection(section, next) && !next.matches("label, .label-text, nz-form-label")
+        && !next.querySelector("label, .label-text, nz-form-label")) {
+        const nearby = sourceControls(next, section);
+        if (nearby.length) {
+          return nearby.length === 1 ? nearby[0] : null;
+        }
+      }
+    }
+    return null;
+  }
+
+  function selectionText(control) {
+    const items = Array.from(control.querySelectorAll(".ant-select-selection-item"))
+      .filter((item) => visible(item));
+    return items.length === 1 ? items[0].getAttribute("title") || items[0].innerText : "";
+  }
+
+  function readProvinceScope(section) {
+    const control = findProvinceSource(section);
+    if (!control) {
+      return null;
+    }
+    let text;
+    if (control instanceof HTMLSelectElement) {
+      const selected = control.selectedOptions[0];
+      text = selected?.value ? selected.label : "";
+    } else if (control instanceof HTMLInputElement) {
+      text = control.value;
+    } else {
+      text = selectionText(control);
+    }
+    const name = normalized(text).replace(/^(?:tỉnh\s+|thành phố\s+|tp(?:\.\s*|\s+))/u, "")
+      .replace(/\s*[-–—]\s*/gu, " - ").replaceAll("hoá", "hóa").replaceAll("hoà", "hòa");
+    if (!provinceNames.has(name)) {
+      return null;
+    }
+    return name === "đà nẵng" ? "Trong tỉnh" : "Ngoài tỉnh";
+  }
+
+  function findProvinceScope(section) {
+    const { scope } = section;
+    const searchSelector = "input.ant-select-selection-search-input";
+    const hostSelector = "nz-select, .ant-select";
+    const matchesLabel = (text) => provinceTargetLabel.test(label(text).replace(/^\*+\s*/u, ""));
+    const candidates = [];
+    for (const search of scope.querySelectorAll(searchSelector)) {
+      const host = search.closest(hostSelector);
+      const trigger = search.closest(".ant-select-selector");
+      if (!host || !trigger || !host.contains(trigger) || !visible(trigger)
+        || !inBenefitSection(section, host)
+        || host.matches(".ant-select-multiple, [aria-multiselectable='true']")
+        || host.querySelectorAll(searchSelector).length !== 1) {
+        continue;
+      }
+      const associatedLabels = [...Array.from(search.labels || []), ...scope.querySelectorAll("label[for]")]
+        .filter((element) => element.control === search || (host.id && element.htmlFor === host.id));
+      const named = [search, trigger, host].some((element) => labelsFor(element).some(matchesLabel))
+        || associatedLabels.some((element) => visible(element) && matchesLabel(element.innerText));
+      const formItem = host.closest("nz-form-item, .ant-form-item, .form-group, [role='group']");
+      const groupLabel = formItem && formItem.querySelectorAll(searchSelector).length === 1
+        && Array.from(formItem.querySelectorAll("nz-form-label, label, .label-text"))
+          .some((element) => !host.contains(element) && visible(element) && matchesLabel(element.innerText));
+      let adjacentLabel = false;
+      for (let wrapper = host, depth = 0; wrapper && depth < 4; wrapper = wrapper.parentElement, depth++) {
+        if (wrapper === scope) {
+          break;
+        }
+        const sibling = wrapper.previousElementSibling;
+        if (sibling && inBenefitSection(section, sibling) && visible(sibling) && !sibling.matches(hostSelector)
+          && !sibling.querySelector(`input, select, ${hostSelector}`) && matchesLabel(sibling.innerText)) {
+          adjacentLabel = true;
+          break;
+        }
+        if (wrapper === formItem || wrapper.parentElement?.querySelectorAll(searchSelector).length !== 1) {
+          break;
+        }
+      }
+      if (named || groupLabel || adjacentLabel) {
+        candidates.push({ host, trigger, search });
+      }
+    }
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  async function selectProvinceScope(fields, cccd) {
+    const section = benefitSection(fields);
+    if (!section) {
+      return {};
+    }
+    const requested = readProvinceScope(section);
+    if (!requested) {
+      return { provinceScopeStatus: "source-missing" };
+    }
+    const target = normalized(requested);
+    const outcome = (status) => ({
+      provinceScopeStatus: status,
+      ...(status === "selected" ? { provinceScope: requested } : {}),
+    });
+    if (readIdentity().cccd !== cccd) {
+      return outcome("unavailable");
+    }
+    const control = findProvinceScope(section);
+    if (!control) {
+      return outcome("missing");
+    }
+    const { host, trigger, search } = control;
+    const canSelect = () => trigger.isConnected && host.contains(trigger) && host.contains(search)
+      && visible(trigger) && !isDisabled(search) && !host.matches(".ant-select-disabled")
+      && !host.closest("[inert], [aria-hidden='true']") && readIdentity().cccd === cccd;
+    const displaysTarget = (selector) => normalized(selectionText(selector)) === target;
+    if (!canSelect()) {
+      return outcome("unavailable");
+    }
+    if (displaysTarget(trigger)) {
+      return outcome("selected");
+    }
+
+    const panelSelector = ".ant-select-dropdown";
+    const panels = () => Array.from(document.querySelectorAll(panelSelector))
+      .filter((panel) => visible(panel) && !panel.closest("[aria-hidden='true']"));
+    const open = () => host.matches(".ant-select-open") || [host, trigger, search]
+      .some((element) => element.getAttribute("aria-expanded") === "true");
+    const previouslyOpen = new Set(panels());
+    const wasOpen = open();
+    if (!wasOpen) {
+      trigger.click();
+    }
+    const panel = await waitFor(() => {
+      if (!open() || !host.isConnected) {
+        return null;
+      }
+      const links = [host, trigger, search].flatMap((element) => ["aria-controls", "aria-owns"]
+        .flatMap((attribute) => (element.getAttribute(attribute) || "").split(/\s+/u).filter(Boolean))
+        .map((id) => document.getElementById(id)).filter(Boolean));
+      const visiblePanels = panels();
+      const linked = visiblePanels.filter((item) => links.some((link) => link.contains(item) || item.contains(link)));
+      if (links.length) {
+        return linked.length === 1 ? linked[0] : null;
+      }
+      const scoped = wasOpen ? visiblePanels : visiblePanels.filter((item) => !previouslyOpen.has(item));
+      if (scoped.length !== 1) {
+        return null;
+      }
+      const origin = trigger.getBoundingClientRect();
+      const bounds = scoped[0].getBoundingClientRect();
+      const gap = Math.min(Math.abs(bounds.top - origin.bottom), Math.abs(bounds.bottom - origin.top));
+      return gap <= 32 && bounds.right > origin.left && bounds.left < origin.right ? scoped[0] : null;
+    }, 480);
+    if (!panel || !canSelect()) {
+      return outcome("unavailable");
+    }
+
+    const option = await waitFor(() => {
+      if (!open() || !panel.isConnected || !visible(panel)) {
+        return null;
+      }
+      const matching = Array.from(panel.querySelectorAll(".ant-select-item-option, [role='option']"))
+        .filter((item) => item.closest(panelSelector) === panel && visible(item)
+          && normalized((item.querySelector(".ant-select-item-option-content") || item).innerText) === target);
+      return matching.length === 1
+        && !matching[0].matches(".ant-select-item-option-disabled, [disabled]")
+        && !isDisabled(matching[0]) ? matching[0] : null;
+    }, 320);
+    if (!option || !canSelect() || readProvinceScope(section) !== requested) {
+      return outcome("unavailable");
+    }
+    option.click();
+    const selected = await waitFor(() => {
+      const fresh = findProvinceScope(section);
+      return fresh && displaysTarget(fresh.trigger);
+    }, 400);
+    return outcome(selected && readIdentity().cccd === cccd && readProvinceScope(section) === requested
+      ? "selected"
+      : "unavailable");
   }
 
   function emptyDiagnostics() {
@@ -709,10 +953,13 @@ export async function handleBhtnPage(action, request) {
   const identity = readIdentity();
   if (action === "scan") {
     const report = identity.cccd ? findFields() : null;
+    const benefit = report?.fields ? benefitSection(report.fields) : null;
     return {
       cccd: identity.cccd,
       status: identity.cccd ? (report.fields ? "ready" : "missing-fields") : identity.status,
       hasParticipationPeriod: Boolean(report?.fields?.hasParticipationPeriod),
+      hasProvinceScope: Boolean(benefit && findProvinceScope(benefit)),
+      provinceScope: benefit ? readProvinceScope(benefit) : null,
       diagnostics: report?.diagnostics || emptyDiagnostics(),
     };
   }
@@ -720,12 +967,13 @@ export async function handleBhtnPage(action, request) {
     throw new Error("Thao tác không hợp lệ.");
   }
 
-  const result = (status, filled = 0, field, periodSkipped = false) => ({
+  const result = (status, filled = 0, field, periodSkipped = false, provinceOutcome = {}) => ({
     cccd: identity.cccd,
     status,
     filled,
     ...(field ? { field } : {}),
     ...(periodSkipped ? { periodSkipped } : {}),
+    ...provinceOutcome,
   });
   if (!identity.cccd) {
     return result(identity.status);
@@ -798,9 +1046,10 @@ export async function handleBhtnPage(action, request) {
   if (changed) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+  const provinceOutcome = await selectProvinceScope(fields, cccd);
   const retained = attempted.filter(retainsValue);
   const failed = assignments.find((entry) => !retained.includes(entry));
-  return failed || readIdentity().cccd !== cccd
-    ? result("partial", retained.length, failed?.field, periodSkipped)
-    : result("filled", retained.length, undefined, periodSkipped);
+  const filled = retained.length + Number(provinceOutcome.provinceScopeStatus === "selected");
+  const status = failed || readIdentity().cccd !== cccd ? "partial" : "filled";
+  return result(status, filled, failed?.field, periodSkipped, provinceOutcome);
 }

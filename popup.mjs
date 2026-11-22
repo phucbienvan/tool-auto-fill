@@ -91,9 +91,12 @@ function renderProfile() {
     }
     profileStatus.textContent = `Đã khớp ${masked}. ${note}`;
   } else {
-    const fieldCount = match.values.fromMonth && profile.hasParticipationPeriod ? 14 : 12;
-    const note = match.periodWarning ? " Kiểm tra cặp TỪ THÁNG và ĐẾN THÁNG trong Excel." : "";
-    profileStatus.textContent = `Đã khớp ${masked}. Sẵn sàng điền ${fieldCount} ô.${note}`;
+    const periodCount = match.values.fromMonth && profile.hasParticipationPeriod ? 2 : 0;
+    const provinceCount = profile.provinceScope && profile.hasProvinceScope ? 1 : 0;
+    const fieldCount = 12 + periodCount + provinceCount;
+    const periodNote = match.periodWarning ? " Kiểm tra cặp TỪ THÁNG và ĐẾN THÁNG trong Excel." : "";
+    const provinceNote = profile.hasProvinceScope && !profile.provinceScope ? " Chưa có giá trị Tỉnh/thành phố trên trang." : "";
+    profileStatus.textContent = `Đã khớp ${masked}. Sẵn sàng điền ${fieldCount} ô.${periodNote}${provinceNote}`;
     fillButton.disabled = false;
   }
 }
@@ -156,7 +159,7 @@ function fieldLabel(field) {
     const label = indexed[1] === "months" ? "Tháng" : "Mức lương đóng BHTN";
     return `${label} ${Number(indexed[2]) + 1}`;
   }
-  return { fromMonth: "Từ tháng", toMonth: "Đến tháng" }[field];
+  return { fromMonth: "Từ tháng", toMonth: "Đến tháng", provinceScope: "Nơi làm việc (Trong tỉnh/ngoài tỉnh)" }[field];
 }
 
 async function fillPage() {
@@ -178,15 +181,24 @@ async function fillPage() {
     throw new Error("Trang hồ sơ đã thay đổi. Hãy bấm Quét và điền lại.");
   }
 
+  const provinceNote = {
+    selected: ` Đã chọn ${result.provinceScope}.`,
+    "source-missing": " Chưa đọc được Tỉnh/thành phố trong phần chi tiết.",
+    missing: " Chưa tìm thấy ô Nơi làm việc (Trong tỉnh/ngoài tỉnh).",
+    unavailable: " Ô Nơi làm việc chưa nhận lựa chọn Trong tỉnh hoặc Ngoài tỉnh."
+  }[result.provinceScopeStatus] ?? "";
   if (result.status === "filled") {
-    const note = result.periodSkipped ? " Cần nhập thời gian tham gia trên trang." : "";
-    showStatus(`Đã điền ${result.filled} ô.${note} Kiểm tra dữ liệu trên trang trước khi lưu.`);
+    const periodNote = result.periodSkipped ? " Cần nhập thời gian tham gia trên trang." : "";
+    showStatus(`Đã điền ${result.filled} ô.${periodNote}${provinceNote} Kiểm tra dữ liệu trên trang trước khi lưu.`);
+    if (result.provinceScopeStatus === "missing" || result.provinceScopeStatus === "unavailable") {
+      showScanDiagnostics(profile.diagnostics);
+    }
     return;
   }
   const field = fieldLabel(result.field);
   if (result.status === "partial") {
     const note = field ? ` Hãy kiểm tra ô ${field}.` : " Hãy kiểm tra các giá trị trên trang.";
-    showStatus(`Trang giữ được ${result.filled} ô sau khi điền.${note}`, "error");
+    showStatus(`Trang giữ được ${result.filled} ô sau khi điền.${note}${provinceNote}`, "error");
     showScanDiagnostics(profile.diagnostics);
     return;
   }
