@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Điền thông tin BHTN từ Excel",
+  "description": "Tra Số CCCD của hồ sơ trong Excel và điền mức đóng BHTN.",
+  "version": "0.3.1",
+  "minimum_chrome_version": "106",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "icons": {
+    "64": "icon.png"
+  },
+  "action": {
+    "default_icon": "icon.png",
+    "default_popup": "popup.html",
+    "default_title": "Điền thông tin BHTN từ Excel"
+  }
+}
