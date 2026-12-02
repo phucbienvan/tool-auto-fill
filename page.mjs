@@ -153,6 +153,7 @@ export async function handleBhtnPage(action, request) {
   const benefitTitle = /^chi tiết mức hưởng trợ cấp thất nghiệp$/u;
   const provinceSourceLabel = /^tỉnh\s*\/\s*thành phố$/u;
   const provinceTargetLabel = /^nơi làm việc\s*\(\s*trong tỉnh\s*\/\s*ngoài tỉnh\s*\)$/u;
+  const kcnKcxTargetLabel = /^nlđ làm việc trong kcn\/kcx$/u;
   // Retain the pre-2025 province labels still shown in older portal records.
   const provinceNames = new Set([
     "an giang", "bà rịa - vũng tàu", "bạc liêu", "bắc giang", "bắc kạn", "bắc ninh",
@@ -571,11 +572,11 @@ export async function handleBhtnPage(action, request) {
     return name === "đà nẵng" ? "Trong tỉnh" : "Ngoài tỉnh";
   }
 
-  function findProvinceScope(section) {
+  function findLabeledSelect(section, targetLabel) {
     const { scope } = section;
     const searchSelector = "input.ant-select-selection-search-input";
     const hostSelector = "nz-select, .ant-select";
-    const matchesLabel = (text) => provinceTargetLabel.test(label(text).replace(/^\*+\s*/u, ""));
+    const matchesLabel = (text) => targetLabel.test(label(text).replace(/^\*+\s*/u, ""));
     const candidates = [];
     for (const search of scope.querySelectorAll(searchSelector)) {
       const host = search.closest(hostSelector);
@@ -616,96 +617,27 @@ export async function handleBhtnPage(action, request) {
     return candidates.length === 1 ? candidates[0] : null;
   }
 
-  async function selectProvinceScope(fields, cccd) {
-    const section = benefitSection(fields);
-    if (!section) {
-      return {};
-    }
-    const requested = readProvinceScope(section);
-    if (!requested) {
-      return { provinceScopeStatus: "source-missing" };
-    }
-    const target = normalized(requested);
-    const outcome = (status) => ({
-      provinceScopeStatus: status,
-      ...(status === "selected" ? { provinceScope: requested } : {}),
-    });
-    if (readIdentity().cccd !== cccd) {
-      return outcome("unavailable");
-    }
-    const control = findProvinceScope(section);
-    if (!control) {
-      return outcome("missing");
-    }
-    const { host, trigger, search } = control;
-    const canSelect = () => trigger.isConnected && host.contains(trigger) && host.contains(search)
-      && visible(trigger) && !isDisabled(search) && !host.matches(".ant-select-disabled")
-      && !host.closest("[inert], [aria-hidden='true']") && readIdentity().cccd === cccd;
-    const displaysTarget = (selector) => normalized(selectionText(selector)) === target;
-    if (!canSelect()) {
-      return outcome("unavailable");
-    }
-    if (displaysTarget(trigger)) {
-      return outcome("selected");
-    }
+  function findProvinceScope(section) {
+    return findLabeledSelect(section, provinceTargetLabel);
+  }
 
-    const panelSelector = ".ant-select-dropdown";
-    const panels = () => Array.from(document.querySelectorAll(panelSelector))
-      .filter((panel) => visible(panel) && !panel.closest("[aria-hidden='true']"));
-    const open = () => host.matches(".ant-select-open") || [host, trigger, search]
-      .some((element) => element.getAttribute("aria-expanded") === "true");
-    const previouslyOpen = new Set(panels());
-    const wasOpen = open();
-    if (!wasOpen) {
-      trigger.click();
-    }
-    const panel = await waitFor(() => {
-      if (!open() || !host.isConnected) {
-        return null;
-      }
-      const links = [host, trigger, search].flatMap((element) => ["aria-controls", "aria-owns"]
-        .flatMap((attribute) => (element.getAttribute(attribute) || "").split(/\s+/u).filter(Boolean))
-        .map((id) => document.getElementById(id)).filter(Boolean));
-      const visiblePanels = panels();
-      const linked = visiblePanels.filter((item) => links.some((link) => link.contains(item) || item.contains(link)));
-      if (links.length) {
-        return linked.length === 1 ? linked[0] : null;
-      }
-      const scoped = wasOpen ? visiblePanels : visiblePanels.filter((item) => !previouslyOpen.has(item));
-      if (scoped.length !== 1) {
-        return null;
-      }
-      const origin = trigger.getBoundingClientRect();
-      const bounds = scoped[0].getBoundingClientRect();
-      const gap = Math.min(Math.abs(bounds.top - origin.bottom), Math.abs(bounds.bottom - origin.top));
-      return gap <= 32 && bounds.right > origin.left && bounds.left < origin.right ? scoped[0] : null;
-    }, 480);
-    if (!panel || !canSelect()) {
-      return outcome("unavailable");
-    }
+  function findKcnKcx(section) {
+    return findLabeledSelect(section, kcnKcxTargetLabel);
+  }
 
-    const option = await waitFor(() => {
-      if (!open() || !panel.isConnected || !visible(panel)) {
-        return null;
-      }
-      const matching = Array.from(panel.querySelectorAll(".ant-select-item-option, [role='option']"))
-        .filter((item) => item.closest(panelSelector) === panel && visible(item)
-          && normalized((item.querySelector(".ant-select-item-option-content") || item).innerText) === target);
-      return matching.length === 1
-        && !matching[0].matches(".ant-select-item-option-disabled, [disabled]")
-        && !isDisabled(matching[0]) ? matching[0] : null;
-    }, 320);
-    if (!option || !canSelect() || readProvinceScope(section) !== requested) {
-      return outcome("unavailable");
+  function dropdownClickPoint(element) {
+    element.scrollIntoView({ block: "center", inline: "center" });
+    const bounds = element.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    const y = bounds.top + bounds.height / 2;
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) {
+      return { status: "offscreen" };
     }
-    option.click();
-    const selected = await waitFor(() => {
-      const fresh = findProvinceScope(section);
-      return fresh && displaysTarget(fresh.trigger);
-    }, 400);
-    return outcome(selected && readIdentity().cccd === cccd && readProvinceScope(section) === requested
-      ? "selected"
-      : "unavailable");
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !(element.contains(hit) || hit.contains(element))) {
+      return { status: "obscured" };
+    }
+    return { status: "click-needed", x, y };
   }
 
   function emptyDiagnostics() {
@@ -951,6 +883,87 @@ export async function handleBhtnPage(action, request) {
   }
 
   const identity = readIdentity();
+  if (action === "dropdown-target") {
+    if (!identity.cccd) return { status: identity.status };
+    if (request?.cccd !== identity.cccd) return { status: "cccd-changed" };
+    if (!["provinceScope", "kcnKcx"].includes(request?.field)) return { status: "invalid-field" };
+    const report = findFields();
+    const section = report.fields ? benefitSection(report.fields) : null;
+    if (!section) return { status: "missing" };
+
+    let requested;
+    let control;
+    if (request.field === "provinceScope") {
+      requested = readProvinceScope(section);
+      if (!requested) return { status: "source-missing" };
+      control = findProvinceScope(section);
+    } else {
+      if (typeof request.value !== "string" || !request.value.trim()) {
+        return { status: "source-missing" };
+      }
+      requested = request.value.trim();
+      if (!["có", "không"].includes(normalized(requested))) {
+        return { status: "invalid-value" };
+      }
+      control = findKcnKcx(section);
+    }
+    if (!control) return { status: "missing" };
+    const { host, trigger, search } = control;
+    const target = normalized(requested);
+    if (normalized(selectionText(trigger)) === target) {
+      return { status: "selected", value: requested };
+    }
+    if (!trigger.isConnected || !host.contains(trigger) || !host.contains(search)
+      || !visible(trigger) || isDisabled(search) || host.matches(".ant-select-disabled")
+      || host.closest("[inert], [aria-hidden='true']")) {
+      return { status: "unavailable" };
+    }
+
+    const antSelect = trigger.closest(".ant-select") || host;
+    const isOpen = antSelect.matches(".ant-select-open") || host.matches(".ant-select-open")
+      || [host, antSelect, trigger, search].some((element) => element.getAttribute("aria-expanded") === "true");
+    if (!isOpen) {
+      return { ...dropdownClickPoint(trigger), stage: "trigger" };
+    }
+
+    const panelSelector = ".ant-select-dropdown";
+    const panels = Array.from(document.querySelectorAll(panelSelector))
+      .filter((panel) => visible(panel) && !panel.closest("[aria-hidden='true']"));
+    const links = [host, antSelect, trigger, search].flatMap((element) => ["aria-controls", "aria-owns"]
+      .flatMap((attribute) => (element.getAttribute(attribute) || "").split(/\s+/u).filter(Boolean))
+      .map((id) => document.getElementById(id)).filter(Boolean));
+    let panel;
+    if (links.length) {
+      const linked = panels.filter((item) => links.some((link) => link.contains(item) || item.contains(link)));
+      if (linked.length > 1) return { status: "ambiguous-options" };
+      panel = linked[0];
+    }
+    if (!panel && panels.length === 1) {
+      panel = panels[0];
+    } else if (!panel) {
+      const origin = trigger.getBoundingClientRect();
+      const nearby = panels.filter((item) => {
+        const bounds = item.getBoundingClientRect();
+        const gap = Math.min(Math.abs(bounds.top - origin.bottom), Math.abs(bounds.bottom - origin.top));
+        return gap <= 32 && bounds.right > origin.left && bounds.left < origin.right;
+      });
+      if (nearby.length > 1) return { status: "ambiguous-options" };
+      panel = nearby[0];
+    }
+    if (!panel) return { status: "waiting-option" };
+
+    const matching = Array.from(panel.querySelectorAll(".ant-select-item-option, [role='option']"))
+      .filter((item) => item.closest(panelSelector) === panel && visible(item)
+        && normalized((item.querySelector(".ant-select-item-option-content") || item).innerText) === target);
+    if (matching.length > 1) return { status: "ambiguous-options" };
+    if (!matching.length) return { status: "waiting-option" };
+    const option = matching[0];
+    if (option.matches(".ant-select-item-option-disabled, [disabled]") || isDisabled(option)) {
+      return { status: "unavailable" };
+    }
+    return { ...dropdownClickPoint(option), stage: "option", value: requested };
+  }
+
   if (action === "scan") {
     const report = identity.cccd ? findFields() : null;
     const benefit = report?.fields ? benefitSection(report.fields) : null;
@@ -960,20 +973,24 @@ export async function handleBhtnPage(action, request) {
       hasParticipationPeriod: Boolean(report?.fields?.hasParticipationPeriod),
       hasProvinceScope: Boolean(benefit && findProvinceScope(benefit)),
       provinceScope: benefit ? readProvinceScope(benefit) : null,
-      diagnostics: report?.diagnostics || emptyDiagnostics(),
+      hasKcnKcx: Boolean(benefit && findKcnKcx(benefit)),
+      diagnostics: {
+        ...(report?.diagnostics || emptyDiagnostics()),
+        hasProvinceScope: Boolean(benefit && findProvinceScope(benefit)),
+        hasKcnKcx: Boolean(benefit && findKcnKcx(benefit)),
+      },
     };
   }
   if (action !== "fill") {
     throw new Error("Thao tác không hợp lệ.");
   }
 
-  const result = (status, filled = 0, field, periodSkipped = false, provinceOutcome = {}) => ({
+  const result = (status, filled = 0, field, periodSkipped = false) => ({
     cccd: identity.cccd,
     status,
     filled,
     ...(field ? { field } : {}),
     ...(periodSkipped ? { periodSkipped } : {}),
-    ...provinceOutcome,
   });
   if (!identity.cccd) {
     return result(identity.status);
@@ -1046,10 +1063,356 @@ export async function handleBhtnPage(action, request) {
   if (changed) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  const provinceOutcome = await selectProvinceScope(fields, cccd);
   const retained = attempted.filter(retainsValue);
   const failed = assignments.find((entry) => !retained.includes(entry));
-  const filled = retained.length + Number(provinceOutcome.provinceScopeStatus === "selected");
+  const filled = retained.length;
   const status = failed || readIdentity().cccd !== cccd ? "partial" : "filled";
-  return result(status, filled, failed?.field, periodSkipped, provinceOutcome);
+  return result(status, filled, failed?.field, periodSkipped);
+}
+
+export async function handlePortalWorkflow(action, request = {}) {
+  // This function is intentionally self-contained: Chrome serializes it into the portal tab.
+  const normalize = (value) => String(value ?? "").replace(/\s+/gu, " ").trim().toLocaleLowerCase("vi-VN");
+  const compact = (value) => normalize(value).replace(/[.\-\s]/gu, "");
+  const visible = (element) => {
+    if (!element?.isConnected || element.closest("[aria-hidden='true'], [inert]")) return false;
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return box.width > 0 && box.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+  };
+  const write = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: value }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const query = String(request.query ?? "").trim();
+  const queryCompact = compact(query);
+  const exactText = (element, text) => normalize(element.textContent) === normalize(text);
+
+  function searchInput() {
+    const candidates = Array.from(document.querySelectorAll("input:not([type='hidden']), textarea"))
+      .filter(visible)
+      .filter((element) => !element.readOnly && !element.disabled)
+      .filter((element) => /nhập từ (?:khoá|khóa) tìm kiếm/u.test(normalize(element.placeholder))
+        || normalize(element.getAttribute("aria-label")).includes("mã hồ sơ"));
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function searchButton() {
+    const candidates = Array.from(document.querySelectorAll("button, [role='button']"))
+      .filter(visible)
+      .filter((element) => exactText(element, "Tìm kiếm"));
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function searchResultCount() {
+    return normalize(document.body.innerText).match(/tổng số\s*:\s*([\d.,]+)/u)?.[1] ?? null;
+  }
+
+  function onScreen(element) {
+    if (!element?.isConnected || element.closest("[aria-hidden='true'], [inert]")) return false;
+    const box = element.getBoundingClientRect();
+    if (!box.width || !box.height || box.right <= 0 || box.bottom <= 0
+      || box.left >= window.innerWidth || box.top >= window.innerHeight) return false;
+    for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+      const style = getComputedStyle(ancestor);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+    }
+    return true;
+  }
+
+  function caseListReady() {
+    if (!/\/xu-ly-ho-so\/?$/iu.test(window.location.pathname)) return false;
+    const input = searchInput();
+    const button = searchButton();
+    return Boolean(input && button && onScreen(input) && onScreen(button));
+  }
+
+  function caseListNavItem() {
+    const navRoots = Array.from(document.querySelectorAll(
+      "nav, aside, [role='navigation'], .ant-menu, .ant-layout-sider, [class*='sidebar'], [class*='side-menu']"
+    )).filter(onScreen);
+    const routeLinks = Array.from(new Set(navRoots.flatMap((root) => Array.from(root.querySelectorAll("a[href]")))))
+      .filter(onScreen)
+      .filter((element) => {
+        try {
+          return /\/xu-ly-ho-so\/?$/iu.test(new URL(element.href, window.location.href).pathname);
+        } catch {
+          return false;
+        }
+      });
+    if (routeLinks.length === 1) return routeLinks[0];
+
+    const exact = (element) => [element.innerText, element.getAttribute("aria-label"), element.getAttribute("title")]
+      .some((text) => normalize(text) === "xử lý hồ sơ");
+    const candidates = Array.from(document.querySelectorAll(
+      "a, button, li, .ant-menu-item, [role='menuitem'], [onclick], [tabindex], [aria-label], [title]"
+    )).filter(onScreen).filter(exact);
+    let actionable = Array.from(new Set(candidates.map((element) =>
+      element.closest("a, button, .ant-menu-item, [role='menuitem'], [onclick], [tabindex], li") || element)));
+    actionable = actionable.filter((element) => !actionable.some((other) => other !== element && element.contains(other)));
+    if (!actionable.length) {
+      actionable = Array.from(document.querySelectorAll("li")).filter(onScreen).filter(exact);
+    }
+    const inNavigation = actionable.filter((element) => navRoots.some((root) => root === element || root.contains(element)));
+    if (inNavigation.length === 1) return inNavigation[0];
+    if (inNavigation.length > 1) {
+      const menuItems = inNavigation.filter((element) => element.matches(".ant-menu-item, [role='menuitem'], a[href]"));
+      if (menuItems.length === 1) return menuItems[0];
+      return null;
+    }
+
+    const sidebarLimit = Math.min(360, Math.max(220, window.innerWidth * 0.22));
+    const inSidebar = actionable.filter((element) => element.getBoundingClientRect().left < sidebarLimit);
+    if (!inSidebar.length) return null;
+    const leftmost = Math.min(...inSidebar.map((element) => element.getBoundingClientRect().left));
+    const closest = inSidebar.filter((element) => Math.abs(element.getBoundingClientRect().left - leftmost) < 2);
+    return closest.length === 1 ? closest[0] : null;
+  }
+
+  function matchingRows() {
+    if (!query) return [];
+    const isCccd = /^\d{12}$/.test(queryCompact);
+    const rowSelector = "tr, [role='row'], .ant-table-row";
+    const candidates = Array.from(document.querySelectorAll(rowSelector)).filter(visible);
+    const matches = (row) => {
+      const rowText = compact(row.textContent);
+      if (isCccd) return new RegExp(`cccd:\\s*${queryCompact}(?!\\d)`, "u").test(rowText);
+      if (!rowText.includes(queryCompact)) return false;
+      return Array.from(row.querySelectorAll("*"))
+        .some((element) => visible(element) && compact(element.textContent) === queryCompact);
+    };
+    const matched = candidates.filter(matches);
+    return matched.filter((row) => !matched.some((nested) => nested !== row && row.contains(nested)));
+  }
+
+  function resultLink(row) {
+    const links = Array.from(row.querySelectorAll("a")).filter(visible);
+    const exact = links.filter((link) => compact(link.textContent) === queryCompact
+      || Array.from(link.querySelectorAll("*")).some((element) => compact(element.textContent) === queryCompact));
+    if (exact.length === 1) return exact[0];
+
+    const table = row.closest("table");
+    const headers = table ? Array.from(table.querySelectorAll("thead th")) : [];
+    const caseColumn = headers.findIndex((header) => normalize(header.textContent) === "mã hồ sơ");
+    if (caseColumn >= 0) {
+      const cells = row.cells ? Array.from(row.cells) : Array.from(row.querySelectorAll("[role='cell'], td"));
+      const caseCell = cells[caseColumn];
+      const caseLinks = caseCell ? Array.from(caseCell.querySelectorAll("a")).filter(visible) : [];
+      if (caseLinks.length === 1) return caseLinks[0];
+      const caseTarget = caseCell && Array.from(caseCell.querySelectorAll("*"))
+        .filter(visible)
+        .find((element) => /^[a-z]\d{2}(?:\.\d{2}){2}\.\d-.+$/iu.test(normalize(element.textContent)));
+      if (caseTarget) return caseTarget.closest("a, button, [role='link'], [role='button']") || caseTarget;
+    }
+
+    const codeLinks = links.filter((link) => /^[a-z]\d{2}(?:\.\d{2}){2}\.\d-.+$/iu.test(normalize(link.textContent)));
+    return codeLinks.length === 1 ? codeLinks[0] : null;
+  }
+
+  function createButton() {
+    const label = "tạo bảng tính hưởng tctn";
+    const textMatches = Array.from(document.querySelectorAll("*"))
+      .filter(visible)
+      .filter((element) => normalize(element.textContent).includes(label));
+    const deepest = textMatches.filter((element) =>
+      !textMatches.some((other) => other !== element && element.contains(other)));
+    if (deepest.length === 1) {
+      const target = deepest[0].closest("button, a, [role='button'], [tabindex], [onclick]") || deepest[0];
+      return visible(target) ? target : null;
+    }
+
+    const accessible = Array.from(document.querySelectorAll("button, a, [role='button'], [aria-label], [title], [data-tooltip]"))
+      .filter(visible)
+      .filter((element) => [element.textContent, element.getAttribute("title"), element.getAttribute("aria-label"), element.getAttribute("data-tooltip")]
+        .map(normalize).join(" ").includes(label));
+    const actionable = accessible.filter((element) =>
+      !accessible.some((other) => other !== element && element.contains(other)));
+    return actionable.length === 1 ? actionable[0] : null;
+  }
+
+  function bhtnTab() {
+    const exact = (element) => normalize(element.textContent) === "thông tin đóng bhtn";
+    const navLists = Array.from(document.querySelectorAll(".ant-tabs-nav-list")).filter(visible);
+    const scopedTabs = navLists.flatMap((list) =>
+      Array.from(list.querySelectorAll("[role='tab']")).filter(visible).filter(exact));
+    if (scopedTabs.length === 1) return scopedTabs[0];
+
+    const matchingLists = navLists.filter((list) => {
+      const labels = Array.from(list.querySelectorAll("[role='tab']"))
+        .filter(visible).map((tab) => normalize(tab.textContent));
+      return ["thông tin chung", "thành phần hồ sơ", "thông tin đóng bhtn", "quá trình xử lý"]
+        .every((label) => labels.includes(label));
+    });
+    if (matchingLists.length === 1) {
+      const target = Array.from(matchingLists[0].querySelectorAll("[role='tab']"))
+        .filter(visible).find(exact);
+      if (target) return target;
+    }
+
+    const roleTabs = Array.from(document.querySelectorAll("[role='tab']"))
+      .filter(visible).filter(exact);
+    if (roleTabs.length === 1) return roleTabs[0];
+    if (roleTabs.length > 1) return null;
+    const candidates = Array.from(document.querySelectorAll("*"))
+      .filter(visible)
+      .filter(exact);
+    const deepest = candidates.filter((element) =>
+      !candidates.some((other) => other !== element && element.contains(other)));
+    return deepest.length === 1 ? deepest[0] : null;
+  }
+
+  function tabIsSelected(tab) {
+    for (let element = tab, depth = 0; element && depth < 4; element = element.parentElement, depth += 1) {
+      if (element.getAttribute("aria-selected") === "true"
+        || element.getAttribute("aria-current") === "page"
+        || element.classList.contains("ant-tabs-tab-active")
+        || element.classList.contains("active")) return true;
+    }
+    return false;
+  }
+
+  function clickPoint(element) {
+    const bounds = element.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    const y = bounds.top + bounds.height / 2;
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
+    const hit = document.elementFromPoint(x, y);
+    return {
+      x,
+      y,
+      hitTag: hit?.tagName?.toLowerCase() ?? "none",
+      hitClass: typeof hit?.className === "string" ? hit.className.slice(0, 100) : "",
+      hitInsideTarget: Boolean(hit && (element.contains(hit) || hit.contains(element))),
+    };
+  }
+
+  if (action === "show-success") {
+    const previous = document.getElementById("bhtn-extension-success-notice");
+    previous?.remove();
+    const host = document.createElement("div");
+    host.id = "bhtn-extension-success-notice";
+    host.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;pointer-events:none;";
+    const shadow = host.attachShadow({ mode: "open" });
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Thành công tất cả các hồ sơ";
+    button.setAttribute("aria-label", "Thành công tất cả các hồ sơ; nhấn để đóng thông báo");
+    button.style.cssText = "pointer-events:auto;border:0;border-radius:14px;padding:18px 28px;color:#fff;background:#17624b;box-shadow:0 14px 42px rgba(0,0,0,.28);font:700 20px/1.35 system-ui,sans-serif;cursor:pointer;";
+    button.addEventListener("click", () => host.remove(), { once: true });
+    shadow.append(button);
+    document.documentElement.append(host);
+    return { status: "success-notice-shown" };
+  }
+
+  if (action === "prepare-search") {
+    const input = searchInput();
+    if (!query || !input || !caseListReady()) return { status: "search-missing" };
+    input.focus();
+    input.select();
+    if (document.activeElement !== input) return { status: "search-missing" };
+    if (request.useDomInput) write(input, query);
+    return { status: "search-input-ready" };
+  }
+  if (action === "submit-search") {
+    const input = searchInput();
+    if (!input || input.value !== query) return { status: "search-input-changed" };
+    input.blur();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (searchInput()?.value !== query) return { status: "search-input-changed" };
+    const button = searchButton();
+    if (!button || button.matches(":disabled, [aria-disabled='true'], .ant-btn-loading, .ant-btn-disabled")) {
+      return { status: "search-disabled" };
+    }
+    button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const point = clickPoint(button);
+    if (!point || !button.contains(document.elementFromPoint(point.x, point.y))) {
+      return { status: "search-obscured" };
+    }
+    if (request.useDomInput) {
+      button.click();
+      return { status: "search-clicked" };
+    }
+    return { status: "search-click-needed", x: point.x, y: point.y };
+  }
+  if (action === "find-result") {
+    if (searchInput()?.value !== query) return { status: "search-input-changed" };
+    if (Array.from(document.querySelectorAll(".ant-table-wrapper .ant-spin-spinning, [aria-busy='true']")).some(visible)) return { status: "loading" };
+    const rows = matchingRows();
+    if (rows.length > 1) return { status: "ambiguous" };
+    if (!rows.length) return { status: "missing-result", count: searchResultCount() };
+    if (!resultLink(rows[0])) return { status: "link-missing" };
+    return { status: "found" };
+  }
+  if (action === "open-result") {
+    if (searchInput()?.value !== query) return { status: "search-input-changed" };
+    const rows = matchingRows();
+    if (rows.length !== 1) return { status: "missing-result", message: "Không tìm thấy đúng một dòng hồ sơ." };
+    const link = resultLink(rows[0]);
+    if (!link) return { status: "open-missing", message: "Không nhận diện được liên kết trong cột Mã hồ sơ." };
+    link.click();
+    return { status: "opening" };
+  }
+  if (action === "create-ticket-target") {
+    const button = createButton();
+    if (!button) return { status: "create-missing" };
+    const target = button.closest("button, a, [role='button'], [tabindex], [onclick]") || button;
+    const point = clickPoint(target);
+    return point ? { status: "create-click-needed", ...point } : { status: "create-offscreen" };
+  }
+  if (action === "case-list-target") {
+    document.getElementById("bhtn-extension-success-notice")?.remove();
+    if (caseListReady()) return { status: "case-list-ready" };
+    const item = caseListNavItem();
+    if (!item) return { status: "case-list-nav-missing" };
+    const target = item.closest("a, button, li, [role='menuitem'], [onclick], [tabindex]") || item;
+    const point = clickPoint(target);
+    if (!point) return { status: "case-list-nav-offscreen" };
+    if (!point.hitInsideTarget) return { status: "case-list-nav-obscured", ...point };
+    return { status: "case-list-nav-click-needed", ...point };
+  }
+  if (action === "save-contribution-target" || action === "save-information-target") {
+    const tab = bhtnTab();
+    if (!tab || !tabIsSelected(tab)) return { status: "save-tab-inactive" };
+    const panelId = tab.getAttribute("aria-controls");
+    const panel = panelId ? document.getElementById(panelId) : null;
+    const targetLabel = action === "save-contribution-target" ? "lưu thông tin mức đóng" : "lưu thông tin";
+    const findButtons = (root) => {
+      const selector = "button, [role='button'], a[tabindex], [onclick]";
+      return Array.from(root.querySelectorAll(selector)).filter(visible).filter((element) => {
+        const labels = [element.innerText, element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("data-tooltip")]
+          .map((text) => normalize(text).replace(/^[+＋]\s*/u, ""));
+        return labels.includes(targetLabel);
+      });
+    };
+    let buttons = findButtons(panel || document);
+    if (!buttons.length && panel) buttons = findButtons(document);
+    if (!buttons.length) return { status: "save-missing" };
+    if (buttons.length !== 1) return { status: "save-ambiguous", count: buttons.length };
+    let button = buttons[0];
+    const disabled = (element) => element.disabled === true
+      || element.getAttribute("aria-disabled") === "true"
+      || element.classList.contains("ant-btn-disabled");
+    if (disabled(button)) return { status: "save-disabled" };
+    button.scrollIntoView({ block: "center", inline: "center" });
+    buttons = findButtons(panel || document);
+    if (!buttons.length && panel) buttons = findButtons(document);
+    if (buttons.length !== 1) return { status: buttons.length ? "save-ambiguous" : "save-missing" };
+    button = buttons[0];
+    if (disabled(button)) return { status: "save-disabled" };
+    const point = clickPoint(button);
+    if (!point) return { status: "save-offscreen" };
+    if (!point.hitInsideTarget) return { status: "save-obscured", ...point };
+    return { status: "save-click-needed", ...point };
+  }
+  if (action === "bhtn-tab-target") {
+    const tab = bhtnTab();
+    if (!tab) return { status: "tab-missing" };
+    if (tabIsSelected(tab)) return { status: "tab-open" };
+    const target = tab.closest(".ant-tabs-tab") || tab;
+    const point = clickPoint(target);
+    return point ? { status: "tab-click-needed", ...point } : { status: "tab-offscreen" };
+  }
+  throw new Error("Thao tác không hợp lệ.");
 }

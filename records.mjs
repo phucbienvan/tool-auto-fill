@@ -58,7 +58,8 @@ function findColumns(headers) {
     months: monthHeaders.map(uniqueColumn),
     salaries: salaryHeaders.map(uniqueColumn),
     fromMonth: uniqueColumn("TỪ THÁNG"),
-    toMonth: uniqueColumn("ĐẾN THÁNG")
+    toMonth: uniqueColumn("ĐẾN THÁNG"),
+    kcnKcx: uniqueColumn("TRONG KCN/KCX")
   };
 }
 
@@ -72,6 +73,13 @@ function readRecord(row, columns) {
   }
 
   const values = { months, salaries };
+  if (columns.kcnKcx >= 0 && hasValue(row[columns.kcnKcx])) {
+    const kcnKcx = String(row[columns.kcnKcx]).trim();
+    if (!["có", "không"].includes(kcnKcx.normalize("NFC").toLocaleLowerCase("vi-VN"))) {
+      return { status: "invalid", column: "TRONG KCN/KCX" };
+    }
+    values.kcnKcx = kcnKcx;
+  }
   const from = row[columns.fromMonth];
   const to = row[columns.toMonth];
   let periodWarning = false;
